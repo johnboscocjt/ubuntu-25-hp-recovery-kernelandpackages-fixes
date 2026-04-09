@@ -24,7 +24,7 @@
 14. [Troubleshooting Guide](#troubleshooting-guide)
 15. [Preventive Measures & System Health](#preventive-measures--system-health)
 16. [Key Lessons Learned](#key-lessons-learned)
-17. [Appendix A: Alternative Recovery (Working Keyboard in initramfs)](#appendix-a-alternative-recovery-working-keyboard-in-initramfs)
+17. [Appendix A: Alternative Recovery Paths (GRUB & Recovery Mode)](#appendix-a-alternative-recovery-paths-grub--recovery-mode)
 18. [Quick Reference Matrix](#quick-reference-matrix)
 19. [Resources, Contributing & License](#resources-contributing--license)
 
@@ -393,56 +393,122 @@ sudo fsck -n /dev/sda2            # Read-only filesystem check
 
 ---
 
-## 🆘 Appendix A: Alternative Recovery (Working Keyboard in initramfs)
+## 🆘 Appendix A: Alternative Recovery Paths (GRUB & Recovery Mode)
 
-> ⚠️ **Use ONLY if** you have a wired USB, built-in laptop, or PS/2 keyboard that responds in `(initramfs)`. Bluetooth keyboards will not work.
+> **⚠️ Prerequisite:** You MUST have a **Wired USB Keyboard** or **Built-in Laptop Keyboard**. Bluetooth keyboards will **NOT** work in these modes.
 
-### Step 1: Identify & Check Root Partition
-```bash
-ls /dev/sd* /dev/nvme*
-blkid
-fsck -y /dev/sda2   # Replace with your root partition
-```
+If you cannot use a Live USB, follow these steps to recover using the built-in GRUB menu.
 
-### Step 2: Mount & Continue
-```bash
-mount /dev/sda2 /root
-exit
-```
-- If mount succeeds, boot continues.
-- If fails, proceed to GRUB edit method.
+### Path 1: Selecting the Correct Working Kernel (The "Easy" Fix)
 
-### Step 3: GRUB Parameter Edit (Bypass initramfs)
-1. At GRUB menu, highlight Ubuntu → Press **`e`**
-2. Find line starting with `linux` or `linuxefi`
-3. Append to end of line: `rootdelay=10 init=/bin/bash`
-4. Press **`Ctrl+X`** or **`F10`**
-5. In root shell:
-   ```bash
-   mount -o remount,rw /
-   nano /etc/default/grub   # Fix UUID & rootdelay
-   update-grub
-   exec /sbin/init
-   ```
+Often, the newest kernel is the problem. Older kernels remain installed as backups.
 
-### Step 4: Recovery Mode from GRUB
-1. Advanced options → `(recovery mode)`
-2. Select `root` → Drop to root shell
-3. Run:
-   ```bash
-   mount -o remount,rw /
-   fsck -y /dev/sda2
-   apt update && apt --fix-broken install
-   update-initramfs -u -k all
-   update-grub
-   reboot
-   ```
+1.  **Restart** your computer.
+2.  Immediately press and hold **`Shift`** (for BIOS) or tap **`Esc`** repeatedly (for UEFI) to force the **GRUB Menu** to appear.
+3.  Use arrow keys to select **"Advanced options for Ubuntu"** and press Enter.
+4.  You will see a list of kernels. Look for one that is **NOT** the latest version.
+    *   *Example:* If `6.17.0-20` is broken, choose **`Ubuntu, with Linux 6.14.0-37-generic`**.
+    *   *Avoid:* Entries marked `(recovery mode)` for now; we want normal boot first.
+5.  Press **Enter**.
 
-### ⚠️ Limitations
-- ❌ No network access
-- ❌ Limited binaries (`apt`, `nano` may be missing)
-- ✅ Best for: `fsck`, quick mounts, GRUB edits, bash drops
-- 🔄 If fails → **Live USB chroot method is required**
+**Outcome:**
+*   **If it boots to Login:** Success! You are temporarily safe. Proceed to **"Post-Boot Fixes"** below to make this permanent.
+*   **If it drops to initramfs:** The filesystem is corrupted or GRUB config is wrong. Proceed to **Path 2**.
+
+---
+
+### Path 2: Recovery Mode (Fixing Files & Networking)
+
+If selecting an older kernel fails, or if you need to fix broken packages/files before booting:
+
+#### Step 1: Enter Recovery Mode
+1.  Restart → Hold **Shift** / Tap **Esc** → GRUB Menu.
+2.  Select **"Advanced options for Ubuntu"**.
+3.  Select the line ending with **`(recovery mode)`** corresponding to a stable kernel (e.g., `6.14.0-37-generic`).
+4.  Press **Enter**.
+
+#### Step 2: The Recovery Menu
+You will see a blue menu with options like `resume`, `clean`, `dpkg`, `fsck`, `grub`, `network`, `root`.
+
+**Follow this exact order:**
+
+1.  **`network`** → **Enable networking**
+    *   *Why?* You need internet to download fixes.
+    *   Select **Yes**. Wait for it to configure DHCP.
+    *   *Note:* If using WiFi, you may need to select `network` again to connect to your SSID if prompted. Ethernet is preferred.
+
+2.  **`fsck`** → **Check all file systems**
+    *   *Why?* Fixes corruption from the interrupted update.
+    *   Select **Yes** to remount as Read/Write if asked.
+    *   Let it finish. It will report any fixed errors.
+
+3.  **`dpkg`** → **Repair broken packages**
+    *   *Why?* Fixes half-installed updates (like `gdm3` or `linux-image`).
+    *   Select **Yes**.
+    *   *Crucial:* This requires the network step above to succeed. If it fails, check your internet connection.
+
+4.  **`grub`** → **Update grub bootloader**
+    *   *Why?* Ensures GRUB knows about all kernels and correct UUIDs.
+    *   Select **Yes**.
+
+5.  **`root`** → **Drop to root shell prompt** (Optional but Recommended)
+    *   If `dpkg` didn't fix everything, drop to root shell to manually edit configs.
+    *   At the bottom prompt (`root@ubuntu:~#`), run:
+        ```bash
+        # Remount as Read/Write (if not already)
+        mount -o remount,rw /
+
+        # Fix GRUB UUID Issue (Critical for Ubuntu 25)
+        nano /etc/default/grub
+        
+        # Change this line:
+        # GRUB_DISABLE_LINUX_UUID=true
+        # TO:
+        GRUB_DISABLE_LINUX_UUID=false
+        
+        # Add rootdelay to help HP drives initialize:
+        # GRUB_CMDLINE_LINUX_DEFAULT="quiet splash rootdelay=10"
+        
+        # Save: Ctrl+O, Enter, Ctrl+X
+        
+        # Apply Changes
+        update-grub
+        ```
+
+#### Step 3: Continue Booting
+1.  From the Recovery Menu, select **`resume`** → **Resume normal boot**.
+2.  The system should now load the desktop.
+
+---
+
+### 🚀 Post-Boot Fixes (After Successful Login)
+
+Once you are logged in (either via Path 1 or Path 2), you must make the fix permanent so it doesn't break on the next reboot.
+
+1.  **Open Terminal** (`Ctrl+Alt+T`).
+
+2.  **Set the Stable Kernel as Default:**
+    We don't want GRUB to try loading the broken `6.17` kernel again.
+    ```bash
+    sudo nano /etc/default/grub
+    ```
+    Find `GRUB_DEFAULT=0` and change it to point to your working kernel:
+    ```text
+    GRUB_DEFAULT="Advanced options for Ubuntu>Ubuntu, with Linux 6.14.0-37-generic"
+    ```
+    *(Replace `6.14.0-37-generic` with the version that worked for you).*
+
+3.  **Remove the Broken Kernel:**
+    ```bash
+    sudo apt remove --purge linux-image-6.17.0-20-generic linux-headers-6.17.0-20-generic
+    sudo apt autoremove --purge
+    ```
+
+4.  **Final Update & Reboot:**
+    ```bash
+    sudo update-grub
+    sudo reboot
+    ```
 
 ---
 
@@ -450,12 +516,19 @@ exit
 
 | Scenario | Recommended Path |
 |----------|------------------|
-| Bluetooth keyboard only | Live USB + Chroot (Phases 1-8) |
-| Wired/Laptop keyboard works | initramfs `fsck` + `exit` or GRUB `e` edit |
-| GRUB menu accessible | Recovery Mode → `root` shell |
-| "Root device not found" | Live USB → Fix `fstab` & `GRUB_DISABLE_LINUX_UUID` |
-| Kernel panic / driver failure | Live USB → Remove broken kernel, boot older one |
-| Post-update instability | Phase 8 commands + `apt full-upgrade` |
+| **Bluetooth Keyboard Only** | **Live USB + Chroot** (Phases 1-8). *Do not attempt GRUB/Recovery mode.* |
+| **Wired/Laptop Keyboard Works** | **Path 1:** Try older kernel from GRUB Advanced Options. |
+| **Older Kernel Fails** | **Path 2:** Recovery Mode → `network` → `fsck` → `dpkg` → `resume`. |
+| **"Root Device Not Found"** | **Path 2:** Drop to `root` shell → Edit `/etc/default/grub` → Set `UUID=false` → `update-grub`. |
+| **No Internet in Recovery** | Use Ethernet cable. WiFi setup in recovery mode is complex and often fails. |
+
+---
+
+## 💪 Never Give Up on Linux
+
+This was my **4th "insane" Linux error** that I’ve documented and solved. People told me this install was broken beyond repair, but we saved it. 
+
+**Linux is powerful because you can always go back and fix it.** Even when it looks completely dead, with the right tools (Live USB, chroot, recovery mode), nothing is unrecoverable. Don't let a boot loop scare you away—dig in, read the logs, and fix it!
 
 ---
 
